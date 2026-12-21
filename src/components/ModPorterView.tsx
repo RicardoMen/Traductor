@@ -430,7 +430,7 @@ export function ModPorterView() {
     });
   }, [recursiveReport, diagFilter]);
 
-  const handleCopyDiagnostic = async () => {
+  const buildFullDiagnosticText = () => {
     const parts: string[] = [];
     if (recursiveReport) parts.push(recursiveReport.reportText);
     if (deepAnalysis && deepAnalysis.shiftedHints.length > 0) {
@@ -445,8 +445,12 @@ export function ModPorterView() {
     if (nsoDiagText) {
       parts.push('', '=== DIAGNÓSTICO PROFUNDO NSO0 / RELA / .data ===', nsoDiagText);
     }
-    if (parts.length === 0) return;
-    const text = parts.join('\n');
+    return parts.join('\n');
+  };
+
+  const handleCopyDiagnostic = async () => {
+    const text = buildFullDiagnosticText();
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setDiagCopied(true);
@@ -456,6 +460,12 @@ export function ModPorterView() {
       setShowDiagText(true);
       setDiagCopied(false);
     }
+  };
+
+  const handleDownloadDiagnostic = () => {
+    const text = buildFullDiagnosticText();
+    if (!text) return;
+    downloadBytes(new TextEncoder().encode(text), 'diagnostico_mod_mmz3.txt');
   };
 
   const handleExportExtracted = () => {
@@ -721,6 +731,14 @@ export function ModPorterView() {
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{showDiagText ? 'Ocultar texto' : 'Ver texto para copiar'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadDiagnostic}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Descargar .txt</span>
               </button>
               <button
                 type="button"

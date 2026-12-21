@@ -523,6 +523,11 @@ export function SwitchMainView() {
     }
   };
 
+  const handleDownloadDiagnostics = () => {
+    if (!diagnostics) return;
+    downloadBytes(new TextEncoder().encode(diagnostics.summaryText), 'diagnostico_main_mmz3.txt');
+  };
+
   const mmz3Clusters = useMemo(() => findMmz3Clusters(entries), [entries]);
 
   const applyClusterFilter = (cluster: SwitchCluster) => {
@@ -753,8 +758,8 @@ export function SwitchMainView() {
     };
 
     const sendBatchWithRetry = async (batch: SwitchStringEntry[]) => {
-      const mmzRows = batch.filter((b) => b.encoding === 'mmz');
-      const otherRows = batch.filter((b) => b.encoding !== 'mmz');
+      const mmzRows = batch.filter((b) => b.encoding === 'mmz' || b.encoding === 'zero');
+      const otherRows = batch.filter((b) => b.encoding !== 'mmz' && b.encoding !== 'zero');
       const merged: Array<{ id: string; spanish: string }> = [];
 
       if (mmzRows.length > 0) {
@@ -766,12 +771,18 @@ export function SwitchMainView() {
             ...(row.portuguese ? { refPt: row.portuguese } : {}),
             maxLineLen: getMmz3LineLimit(row.english),
             maxBoxLines: getMmz3MaxBoxLines(row.english),
+            ...(row.encoding === 'zero' ? { maxBytes: getRowLimit(row) } : {}),
             ...(mode === 'shorten'
               ? {
                   currentSpanish: row.spanish,
-                  issues: [`Acorta o ajusta el texto para caber en ${getRowLimit(row)} bytes.`],
+                  issues: [`Acorta o ajusta el texto para caber en ${getRowLimit(row)} bytes manteniendo intactos {n}, {p} y todo código entre llaves.`],
                 }
-              : {}),
+              : row.encoding === 'zero'
+                ? {
+                    currentSpanish: row.spanish || undefined,
+                    issues: [`Conserva intactos {n}, {p} y todos los códigos entre llaves; el resultado codificado no debe superar ${getRowLimit(row)} bytes.`],
+                  }
+                : {}),
           })),
         };
         const mmzRes = await postWithRetry('/api/translate-mmz3-script', mmzPayload);
@@ -1185,6 +1196,7 @@ export function SwitchMainView() {
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             >
               <option value="auto">Auto (MMZ + UTF-8 + UTF-16LE)</option>
+              <option value="zero">Mega Man Zero (tabla propia)</option>
               <option value="mmz">Solo diálogos MMZ ({'{f3}'}/{'{fd}'})</option>
               <option value="utf8">Solo UTF-8 / ASCII</option>
               <option value="utf16le">Solo UTF-16LE</option>
@@ -1249,6 +1261,23 @@ export function SwitchMainView() {
             </span>
           </button>
 
+          {modRawBytes && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setModRawBytes(null);
+                setModFileName('');
+                if (rawBytes) {
+                  void loadAndParseBytes(baseFileName || modFileName, rawBytes);
+                }
+              }}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+            >
+              <span>Quitar mod</span>
+            </button>
+          )}
+
           <span className="text-xs text-slate-500">
             {loadingText || 'Sube ambos para comparar EN vs PT y extraer solo los diálogos modificados (sin música ni código). Todo ocurre localmente en tu navegador.'}
           </span>
@@ -1297,14 +1326,24 @@ export function SwitchMainView() {
                 </button>
               )}
               {diagnostics && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyDiagnostics()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  <span>{diagCopied ? 'Copiado' : 'Copiar diagnóstico'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadDiagnostics}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <span>Descargar .txt</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDiagnostics()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <span>{diagCopied ? 'Copiado' : 'Copiar diagnóstico'}</span>
+                  </button>
+                </>
               )}
             </div>
 

@@ -403,6 +403,7 @@ async function createApp() {
         refPt?: string;
         maxLineLen: number;
         maxBoxLines: number;
+        maxBytes?: number;
         currentSpanish?: string;
         issues?: string[];
       }> = [];
@@ -423,6 +424,7 @@ async function createApp() {
           refPt?: unknown;
           maxLineLen?: unknown;
           maxBoxLines?: unknown;
+          maxBytes?: unknown;
           currentSpanish?: unknown;
           issues?: unknown;
         };
@@ -442,6 +444,10 @@ async function createApp() {
             typeof entry.maxBoxLines === 'number' && entry.maxBoxLines >= 1 && entry.maxBoxLines <= 8
               ? Math.floor(entry.maxBoxLines)
               : 3,
+          maxBytes:
+            typeof entry.maxBytes === 'number' && entry.maxBytes >= 1 && entry.maxBytes <= 4000
+              ? Math.floor(entry.maxBytes)
+              : undefined,
           currentSpanish:
             typeof entry.currentSpanish === 'string' ? entry.currentSpanish.slice(0, 4000) : undefined,
           issues: Array.isArray(entry.issues)
@@ -458,7 +464,7 @@ async function createApp() {
           : 'Traduce fielmente cada mensaje sin resumir ni añadir información.',
         '',
         'REGLAS TÉCNICAS (OBLIGATORIAS):',
-        '1) CÓDIGOS ENTRE LLAVES: Conserva EXACTAMENTE los mismos códigos {xx} (como {f3}{04}, {fd}, {fb}, {fa}, {f1}, {f2}, {e9}, {eb}, {d0}, {d3}, {d6}, {f0}{08}, {e2}, {d9}, {04}) en el mismo orden y cantidad. NO los traduzcas, NO los quites, NO inventes otros.',
+        '1) CÓDIGOS ENTRE LLAVES: Conserva EXACTAMENTE los mismos códigos entre llaves ({n}, {p}, {f0:xx}, {f3:xx}, {xx}, {f3}{04}, {fd}, {fb}, {fa}, {f1}, {f2}, {e9}, {eb}, {d0}, {d3}, {d6}, {f0}{08}, {e2}, {d9}, {04}) en el mismo orden y cantidad. NO los traduzcas, NO los quites, NO inventes otros. Si un mensaje incluye "maxBytes", el texto traducido (contando 1 byte por letra ASCII, {n}, {p} o {xx}, y 2 bytes por acentos/ñ/¡/¿/{f0:xx}/{f3:xx}) NO debe superar maxBytes: abrevia si hace falta.',
         '   - {fd} separa cajas de diálogo.',
         '   - {f3}{xx} indica quién habla (no toques xx).',
         '   - {f2}...{f1} encierra palabras en color; mantén cuántas hay.',

@@ -1,7 +1,8 @@
 import JSZip from 'jszip';
 import { classifyStringKind, type StringKind } from './nds';
+import { encodeZero, findZeroMessages } from './zeroText';
 
-export type SwitchEncoding = 'utf8' | 'utf16le' | 'latin1' | 'mmz';
+export type SwitchEncoding = 'utf8' | 'utf16le' | 'latin1' | 'mmz' | 'zero';
 export type SwitchSegmentName = 'rodata' | 'data' | 'text' | 'raw';
 export type SwitchFileFormat = 'nso0' | 'raw-bin';
 
@@ -170,6 +171,9 @@ export function encodeMmzBytes(text: string): Uint8Array {
 }
 
 export function encodeSwitchText(text: string, encoding: SwitchEncoding): Uint8Array {
+  if (encoding === 'zero') {
+    return encodeZero(text);
+  }
   if (encoding === 'mmz') {
     return encodeMmzBytes(text);
   }
@@ -867,6 +871,32 @@ export async function parseSwitchFile(
   ) => {
     if (buf.length === 0) return;
 
+    // Diálogos de Mega Man Zero con tabla de letras propia (solo .data)
+    if (segName === 'data' && (encodingMode === 'auto' || encodingMode === 'zero')) {
+      const hits = findZeroMessages(buf);
+      if (encodingMode === 'zero' || hits.length > 200) {
+        if (encodingMode === 'auto') strings.length = 0; // descartar ruido de .rodata
+        for (const h of hits) {
+          strings.push({
+            id: `${fileKey}:${segName}:${h.offset}:zero`,
+            segment: segName,
+            offset: h.offset,
+            memoryOffset: memBase + h.offset,
+            byteLength: h.length,
+            originalSlotBytes: h.length,
+            maxBytes: h.length,
+            encoding: 'zero',
+            english: h.text,
+            spanish: '',
+            kind: 'dialogue',
+            isMmz3Hint: false,
+          });
+        }
+        return;
+      }
+    }
+    if (encodingMode === 'zero') return;
+
     // 1. Always detect Mega Man Zero inline control-coded dialogues first in auto/mmz mode
     if (encodingMode === 'auto' || encodingMode === 'mmz') {
       const mmzHits = scanMmzDialogueStrings(buf, segName, memBase, fileKey, 50000);
@@ -1045,7 +1075,7 @@ export async function rebuildSwitchFile(
       }
       buf.set(encoded, e.offset);
       // Zero-fill remainder of slot cleanly so C-string terminates properly
-      buf.fill(0x00, e.offset + encoded.length, e.offset + limit);
+      buf.fill(e.encoding === 'zero' ? 0xff : 0x00, e.offset + encoded.length, e.offset + limit);
       segApplied++;
     }
     return segApplied;
@@ -1060,6 +1090,23 @@ export async function rebuildSwitchFile(
       skippedOverflow,
       modifiedSegments: appliedCount > 0 ? ['raw'] : [],
     };
+  }
+
+  // Sin compresión: parchear en el mismo sitio, sin mover nada ni cambiar el tamaño
+  if ((parsed.nsoHeader.flags & 0x07) === 0) {
+    const out = new Uint8Array(sourceBytes);
+    const changed: SwitchSegmentName[] = [];
+    for (const seg of Object.values(parsed.nsoHeader.segments)) {
+      const segEntries = entries.filter((e) => e.segment === seg.name && e.spanish.trim().length > 0);
+      if (segEntries.length === 0) continue;
+      const view = out.subarray(seg.fileOffset, seg.fileOffset + seg.fileSize);
+      const n = applyToSegmentBuffer(view, segEntries);
+      if (n === 0) continue;
+      appliedCount += n;
+      changed.push(seg.name);
+      out.set(await computeSha256(view), seg.hashOffset);
+    }
+    return { bytes: out, appliedCount, skippedOverflow, modifiedSegments: changed };
   }
 
   const hdr = parsed.nsoHeader;
