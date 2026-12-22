@@ -43,6 +43,13 @@ import {
 } from '../lib/switchNso';
 import { Mmz3ScriptView } from './Mmz3ScriptView';
 import { ModPorterView } from './ModPorterView';
+import {
+  GLYPH_PROBE_PRESETS,
+  buildGlyphProbeText,
+  inspectZeroGlyphCodes,
+  type ZeroGlyphInspection,
+} from '../lib/zeroGlyphProbe';
+import { compareTwoMainFiles, type NsoBinaryDiffReport } from '../lib/nsoBinaryDiff';
 
 type SwitchMode = 'porter' | 'script' | 'binary';
 type KindFilter = 'dialogue_menu' | 'dialogue' | 'menu' | 'mmz3' | 'all';
@@ -123,7 +130,7 @@ function parseCsvRows(text: string): string[][] {
 }
 
 export function SwitchMainView() {
-  const [switchMode, setSwitchMode] = useState<SwitchMode>('porter');
+  const [switchMode, setSwitchMode] = useState<SwitchMode>('binary');
   const [titleId, setTitleId] = useState('010025C00D410000');
   const [modName, setModName] = useState('MMZ3_ES');
   const [encodingChoice, setEncodingChoice] = useState<EncodingChoice>('auto');
@@ -163,6 +170,13 @@ export function SwitchMainView() {
   const [diagnostics, setDiagnostics] = useState<SwitchMainDiagnostics | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
+  const [glyphInspection, setGlyphInspection] = useState<ZeroGlyphInspection | null>(null);
+  const [glyphLoading, setGlyphLoading] = useState(false);
+  const [glyphCopied, setGlyphCopied] = useState(false);
+  const [glyphPresetId, setGlyphPresetId] = useState<string>('f0-10');
+  const [binaryDiff, setBinaryDiff] = useState<NsoBinaryDiffReport | null>(null);
+  const [binaryDiffLoading, setBinaryDiffLoading] = useState(false);
+  const [binaryDiffCopied, setBinaryDiffCopied] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modFileInputRef = useRef<HTMLInputElement>(null);
@@ -347,9 +361,12 @@ export function SwitchMainView() {
       setPage(0);
 
       if (diffed.strings.length > 0) {
+        const isZero = diffed.strings.some((e) => e.encoding === 'zero');
         setStatusMessage({
           kind: diffed.sizeMismatchWarning ? 'info' : 'success',
-          text: `Comparación EN vs PT lista: se aislaron ${diffed.strings.length.toLocaleString('es-ES')} textos modificados por "${ptName}" (sin música, shaders ni código)${diffed.sizeMismatchWarning ? ` · Aviso: ${diffed.sizeMismatchWarning}` : ''}.`,
+          text: isZero
+            ? `Diálogos del main original cargados: ${diffed.strings.length.toLocaleString('es-ES')} mensajes detectados.`
+            : `Comparación EN vs PT lista: se aislaron ${diffed.strings.length.toLocaleString('es-ES')} textos modificados por "${ptName}" (sin música, shaders ni código)${diffed.sizeMismatchWarning ? ` · Aviso: ${diffed.sizeMismatchWarning}` : ''}.`,
         });
       } else {
         setStatusMessage({
@@ -526,6 +543,84 @@ export function SwitchMainView() {
   const handleDownloadDiagnostics = () => {
     if (!diagnostics) return;
     downloadBytes(new TextEncoder().encode(diagnostics.summaryText), 'diagnostico_main_mmz3.txt');
+  };
+
+  const handleInspectGlyphs = async () => {
+    if (!rawBytes) return;
+    setGlyphLoading(true);
+    setGlyphCopied(false);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      const report = inspectZeroGlyphCodes(rawBytes, modRawBytes);
+      setGlyphInspection(report);
+    } finally {
+      setGlyphLoading(false);
+    }
+  };
+
+  const handleCopyGlyphReport = async () => {
+    if (!glyphInspection) return;
+    try {
+      await navigator.clipboard.writeText(glyphInspection.summaryText);
+      setGlyphCopied(true);
+      window.setTimeout(() => setGlyphCopied(false), 2000);
+    } catch {
+      setGlyphCopied(false);
+    }
+  };
+
+  const handleDownloadGlyphReport = () => {
+    if (!glyphInspection) return;
+    downloadBytes(new TextEncoder().encode(glyphInspection.summaryText), 'glifos_zero_f0.txt');
+  };
+
+  const handleCompareBinaryMains = async () => {
+    if (!rawBytes || !modRawBytes) return;
+    setBinaryDiffLoading(true);
+    setBinaryDiffCopied(false);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      const report = compareTwoMainFiles(rawBytes, modRawBytes);
+      setBinaryDiff(report);
+    } finally {
+      setBinaryDiffLoading(false);
+    }
+  };
+
+  const handleCopyBinaryDiff = async () => {
+    if (!binaryDiff) return;
+    try {
+      await navigator.clipboard.writeText(binaryDiff.summaryText);
+      setBinaryDiffCopied(true);
+      window.setTimeout(() => setBinaryDiffCopied(false), 2000);
+    } catch {
+      setBinaryDiffCopied(false);
+    }
+  };
+
+  const handleDownloadBinaryDiff = () => {
+    if (!binaryDiff) return;
+    downloadBytes(new TextEncoder().encode(binaryDiff.summaryText), 'diff_main_claude.txt');
+  };
+
+  const handleInjectGlyphProbe = (row: SwitchStringEntry) => {
+    const preset = GLYPH_PROBE_PRESETS.find((p) => p.id === glyphPresetId) ?? GLYPH_PROBE_PRESETS[1];
+    const limit = getRowLimit(row);
+    const probe = buildGlyphProbeText({
+      mode: preset.mode,
+      start: preset.start,
+      end: preset.end,
+      maxBytes: limit,
+      originalEnglish: row.english,
+    });
+    updateRowSpanish(row.id, probe.text);
+    setTranslateNotice({
+      kind: probe.includedCount > 0 ? 'info' : 'error',
+      text:
+        probe.includedCount > 0
+          ? `Prueba "${preset.label}" insertada en ${formatOffset(row.offset)} (${probe.includedCount}/${probe.totalRequested} códigos, ${probe.byteLength}/${limit} B). Exporta "Descargar solo main" y revisa esa caja en Eden.`
+          : `Esta fila (${limit} B) es demasiado corta para la prueba de glifos. Elige un diálogo más largo.`,
+    });
   };
 
   const mmz3Clusters = useMemo(() => findMmz3Clusters(entries), [entries]);
@@ -1256,9 +1351,23 @@ export function SwitchMainView() {
             <Upload className="h-4 w-4 text-slate-500" aria-hidden="true" />
             <span>
               {modFileName
-                ? `Mod PT: ${modFileName}`
-                : '2. Subir mod portugués (.zip o main)'}
+                ? `Mod / 2º main: ${modFileName}`
+                : '2. Subir main modificado / mod PT (.zip o main)'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!rawBytes || !modRawBytes || binaryDiffLoading || loading}
+            onClick={() => void handleCompareBinaryMains()}
+            className="inline-flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-medium text-blue-800 transition-colors hover:bg-blue-100 disabled:opacity-50"
+          >
+            {binaryDiffLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{binaryDiffLoading ? 'Comparando…' : 'Comparar 2 main (qué cambió)'}</span>
           </button>
 
           {modRawBytes && (
@@ -1268,6 +1377,7 @@ export function SwitchMainView() {
               onClick={() => {
                 setModRawBytes(null);
                 setModFileName('');
+                setBinaryDiff(null);
                 if (rawBytes) {
                   void loadAndParseBytes(baseFileName || modFileName, rawBytes);
                 }
@@ -1279,9 +1389,40 @@ export function SwitchMainView() {
           )}
 
           <span className="text-xs text-slate-500">
-            {loadingText || 'Sube ambos para comparar EN vs PT y extraer solo los diálogos modificados (sin música ni código). Todo ocurre localmente en tu navegador.'}
+            {loadingText || 'Carga el main original en (1) y el main de Claude / mod PT en (2) para compararlos. Todo ocurre localmente en tu navegador.'}
           </span>
         </div>
+
+        {binaryDiff && (
+          <div className="mt-4 space-y-2 rounded-md border border-blue-200 bg-blue-50/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-900">
+                Diferencias exactas entre ambos main: {binaryDiff.totalChangedBytes.toLocaleString('es-ES')} bytes en {binaryDiff.totalHunks.toLocaleString('es-ES')} bloques.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadBinaryDiff}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Descargar diff .txt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyBinaryDiff()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span>{binaryDiffCopied ? 'Copiado' : 'Copiar diff'}</span>
+                </button>
+              </div>
+            </div>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded border border-slate-200 bg-white p-3 font-mono text-[11px] leading-relaxed text-slate-700">
+              {binaryDiff.summaryText}
+            </pre>
+          </div>
+        )}
 
         {/* Parsed NSO0 summary */}
         {parsedFile && (
@@ -1345,7 +1486,51 @@ export function SwitchMainView() {
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                disabled={glyphLoading || !rawBytes}
+                onClick={() => void handleInspectGlyphs()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                {glyphLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                )}
+                <span>{glyphLoading ? 'Analizando F0…' : 'Analizar glifos F0'}</span>
+              </button>
+              {glyphInspection && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadGlyphReport}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <span>Descargar glifos .txt</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyGlyphReport()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <span>{glyphCopied ? 'Copiado' : 'Copiar glifos'}</span>
+                  </button>
+                </>
+              )}
             </div>
+
+            {glyphInspection && (
+              <div className="space-y-2 rounded-md border border-slate-200 bg-white p-3">
+                <p className="text-xs font-medium text-slate-800">
+                  Códigos 0xF0 y bytes sueltos realmente usados en diálogos Zero ({glyphInspection.f0Codes.length} códigos F0 · {glyphInspection.unknownSingleCodes.length} bytes sueltos).
+                </p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-slate-600">
+                  {glyphInspection.summaryText}
+                </pre>
+              </div>
+            )}
 
             {diagnostics && (
               <div className="space-y-2 rounded-md border border-slate-200 bg-white p-3">
@@ -1487,20 +1672,36 @@ export function SwitchMainView() {
                   <span>Detener</span>
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void runBatchTranslation(
-                      scopedEntries.filter((r) => !r.spanish.trim()),
-                      'translate',
-                    )
-                  }
-                  disabled={counts.pending === 0}
-                  className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <Languages className="h-4 w-4" aria-hidden="true" />
-                  <span>Traducir al español ({counts.pending.toLocaleString('es-ES')})</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runBatchTranslation(
+                        scopedEntries.filter((r) => !r.spanish.trim()).slice(0, 10),
+                        'translate',
+                      )
+                    }
+                    disabled={counts.pending === 0}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Languages className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                    <span>Probar 10</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runBatchTranslation(
+                        scopedEntries.filter((r) => !r.spanish.trim()),
+                        'translate',
+                      )
+                    }
+                    disabled={counts.pending === 0}
+                    className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    <Languages className="h-4 w-4" aria-hidden="true" />
+                    <span>Traducir al español ({counts.pending.toLocaleString('es-ES')})</span>
+                  </button>
+                </>
               )}
 
               {counts.overflow > 0 && !translating && (
@@ -1548,6 +1749,22 @@ export function SwitchMainView() {
                 />
                 <span>Solo largo original</span>
               </label>
+              {entries.some((r) => r.encoding === 'zero') && (
+                <label className="inline-flex items-center gap-1.5">
+                  <span className="text-slate-600">Prueba glifos:</span>
+                  <select
+                    value={glyphPresetId}
+                    onChange={(e) => setGlyphPresetId(e.target.value)}
+                    className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+                  >
+                    {GLYPH_PROBE_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
           </div>
 
@@ -1785,6 +2002,32 @@ export function SwitchMainView() {
                           {used} / {limit} B
                         </span>
                         <div className="mt-0.5 text-slate-400">{row.encoding.toUpperCase()}</div>
+                        <div className="mt-1.5 flex flex-col items-end gap-1 font-sans">
+                          <button
+                            type="button"
+                            onClick={() => updateRowSpanish(row.id, row.english)}
+                            className="text-[11px] font-medium text-slate-600 hover:text-blue-700"
+                          >
+                            Copiar EN
+                          </button>
+                          <button
+                            type="button"
+                            disabled={translating}
+                            onClick={() => void runBatchTranslation([row], 'translate')}
+                            className="text-[11px] font-medium text-blue-700 hover:text-blue-800 disabled:opacity-50"
+                          >
+                            Traducir
+                          </button>
+                          {row.encoding === 'zero' && (
+                            <button
+                              type="button"
+                              onClick={() => handleInjectGlyphProbe(row)}
+                              className="text-[11px] font-medium text-amber-700 hover:text-amber-800"
+                            >
+                              Probar glifos
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1836,7 +2079,7 @@ export function SwitchMainView() {
               3. Descargar <span className="font-mono">main</span> traducido o mod Switch (.zip)
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Se reemplazan los textos dentro del mismo espacio en bytes y se recalcula el hash SHA-256 de cada segmento modificado del NSO0.
+              Se reemplazan solo las <span className="font-semibold text-slate-700">{totalTranslatedAll.toLocaleString('es-ES')}</span> filas que tengan texto en español (el resto queda intacto) y se recalcula el hash SHA-256 de cada segmento modificado del NSO0.
             </p>
           </div>
 

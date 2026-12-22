@@ -51,7 +51,7 @@ export function findZeroMessages(buf: Uint8Array): Array<{ offset: number; lengt
   let start = 0;
   for (let end = 0; end < buf.length; end++) {
     if (buf[end] !== 0xff) continue;
-    let s = Math.max(start, end - 600);
+    let s = Math.max(start, end - 4000);
     start = end + 1;
     // Saltar tablas u otros datos que preceden al primer mensaje de un bloque
     const portrait = buf.subarray(s, end).indexOf(0xf3);

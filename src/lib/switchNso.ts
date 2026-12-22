@@ -1619,6 +1619,9 @@ export async function diffSwitchNsoFiles(
   modBytes: Uint8Array,
   onProgress?: (msg: string) => void,
 ): Promise<SwitchParsedFile & { sizeMismatchWarning?: string }> {
+  const base = await parseSwitchFile(baseFileName, baseBytes, { onProgress });
+  if (base.strings.some((e) => e.encoding === 'zero')) return base;
+
   const baseHdr = parseNso0Header(baseBytes);
   const modHdr = parseNso0Header(modBytes);
   const fileKey = `diff:${baseFileName}::${baseBytes.length}:${modBytes.length}`;
